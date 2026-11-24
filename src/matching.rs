@@ -55,43 +55,6 @@ fn similarity(a: &str, b: &str) -> f64 {
     let b: Vec<_> = b.split_whitespace().collect();
     a.iter().filter(|word| b.contains(word)).count() as f64 / a.len().max(b.len()) as f64
 }
-pub fn score(source: &ImportTrack, candidate: &Value) -> f64 {
-    if candidate["available"] == false {
-        return 0.0;
-    }
-    if let (Some(a), Some(b)) = (source.isrc.as_deref(), candidate["isrc"].as_str()) {
-        if !a.is_empty() && a.eq_ignore_ascii_case(b) {
-            return 1.0;
-        }
-    }
-    let title = candidate["title"].as_str().unwrap_or_default();
-    // A live recording or remix must not win just because it has more bits.
-    for marker in ["live", "remix", "karaoke", "instrumental"] {
-        if source.title.to_lowercase().contains(marker) != title.to_lowercase().contains(marker) {
-            return 0.0;
-        }
-    }
-    let mut value = similarity(&source.title, title) * 0.6
-        + similarity(
-            &source.artist,
-            candidate["artist"].as_str().unwrap_or_default(),
-        ) * 0.3;
-    if let Some(album) = &source.album {
-        value += similarity(album, candidate["album"].as_str().unwrap_or_default()) * 0.1;
-    }
-    if let (Some(a), Some(b)) = (
-        source.duration_ms,
-        candidate["duration_ms"].as_u64().filter(|n| *n > 0),
-    ) {
-        let diff = a.abs_diff(b);
-        if diff <= 3000 {
-            value += 0.05
-        } else if diff <= 5000 {
-            value += 0.02
-        }
-    }
-    value.min(1.0)
-}
 pub fn quality(candidate: &Value) -> (u8, u64, u64) {
     let q = &candidate["quality"];
     let codec = q["codec"].as_str().unwrap_or_default().to_ascii_lowercase();
@@ -110,26 +73,141 @@ pub fn quality(candidate: &Value) -> (u8, u64, u64) {
     };
     (tier, bits, rate)
 }
+/// Words that tell two takes of a song apart: a live take is not the
+/// studio one, nor a remix the original.
+const MARKERS: &[&str] = &["live", "remix", "instrumental", "karaoke", "acoustic", "demo"];
+/// Words that name a version in a title, in a bracket or after " - ".
+/// A remaster or a deluxe edition is the same take; the markers above are not.
+const VERSION_WORDS: &[&str] = &[
+    "live", "remix", "mix", "instrumental", "karaoke", "acoustic", "demo", "remaster", "remastered",
+    "deluxe", "edition", "edit", "version", "mono", "stereo", "anniversary", "unplugged", "session",
+];
+/// How many other options a song keeps for each destination.
+pub const MAX_ALTERNATIVES: usize = 10;
+
+/// A title split into the song and the version it names.
+#[derive(Debug, PartialEq)]
+pub struct Take {
+    /// The title without its version parts.
+    pub core: String,
+    /// The version parts as the title wrote them, joined by " · ".
+    pub label: String,
+    /// The [`MARKERS`] the title carries, as whole words.
+    pub markers: Vec<&'static str>,
+}
+
+fn title_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+}
+
+fn names_version(text: &str) -> bool {
+    title_words(text).iter().any(|word| VERSION_WORDS.contains(&word.as_str()))
+}
+
+/// The song and its version: brackets that name a version, and a last
+/// " - …" that does, are the version; the rest is the song.
+pub fn take(title: &str) -> Take {
+    let mut core = String::new();
+    let mut label: Vec<String> = Vec::new();
+    let mut rest = title;
+    while let Some(start) = rest.find(['(', '[']) {
+        let close = if rest[start..].starts_with('(') { ')' } else { ']' };
+        let Some(length) = rest[start..].find(close) else { break };
+        let inner = &rest[start + 1..start + length];
+        core.push_str(&rest[..start]);
+        if names_version(inner) {
+            label.push(inner.trim().to_string());
+        } else {
+            core.push_str(&rest[start..=start + length]);
+        }
+        rest = &rest[start + length + 1..];
+    }
+    core.push_str(rest);
+    if let Some((song, suffix)) = core.rsplit_once(" - ") {
+        if names_version(suffix) && !song.trim().is_empty() {
+            label.push(suffix.trim().to_string());
+            core = song.to_string();
+        }
+    }
+    let words = title_words(title);
+    let markers = MARKERS.iter().copied().filter(|marker| words.iter().any(|word| word == marker)).collect();
+    Take { core: core.split_whitespace().collect::<Vec<_>>().join(" "), label: label.join(" · "), markers }
+}
+
+/// How surely a candidate is the song, whatever its version. Without a known
+/// artist (a video named only by who uploaded it) the title carries it.
+pub fn score(source: &ImportTrack, candidate: &Value) -> f64 {
+    if candidate["available"] == false {
+        return 0.0;
+    }
+    if let (Some(a), Some(b)) = (source.isrc.as_deref(), candidate["isrc"].as_str()) {
+        if !a.is_empty() && a.eq_ignore_ascii_case(b) {
+            return 1.0;
+        }
+    }
+    let title = similarity(&take(&source.title).core, &take(candidate["title"].as_str().unwrap_or_default()).core);
+    let mut value = if source.artist.trim().is_empty() {
+        title * 0.85
+    } else {
+        title * 0.6 + similarity(&source.artist, candidate["artist"].as_str().unwrap_or_default()) * 0.3
+    };
+    if let Some(album) = &source.album {
+        value += similarity(album, candidate["album"].as_str().unwrap_or_default()) * 0.1;
+    }
+    if let (Some(a), Some(b)) = (source.duration_ms, candidate["duration_ms"].as_u64().filter(|n| *n > 0)) {
+        let diff = a.abs_diff(b);
+        if diff <= 3000 {
+            value += 0.05
+        } else if diff <= 5000 {
+            value += 0.02
+        }
+    }
+    value.min(1.0)
+}
+
+/// A song's match and its other options for one destination.
+#[derive(Debug, Default)]
+pub struct Ranked {
+    pub best: Option<Value>,
+    pub alternatives: Vec<Value>,
+}
+
+/// The best candidate of the same take (recording confidence first, then
+/// quality, then the library's own), and the rest as options: the same take
+/// from other sources first, then other takes, each with its version.
+pub fn rank(source: &ImportTrack, candidates: impl IntoIterator<Item = Value>) -> Ranked {
+    let mine = take(&source.title);
+    let (mut same, mut other): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
+    let mut seen = std::collections::HashSet::new();
+    for mut candidate in candidates {
+        let confidence = score(source, &candidate);
+        if confidence < MIN_SCORE {
+            continue;
+        }
+        let key = (candidate["source"].as_str().unwrap_or_default().to_string(), candidate["ref"].as_str().unwrap_or_default().to_string());
+        if !key.1.is_empty() && !seen.insert(key) {
+            continue;
+        }
+        let theirs = take(candidate["title"].as_str().unwrap_or_default());
+        candidate["confidence"] = serde_json::json!(confidence);
+        if !theirs.label.is_empty() {
+            candidate["version"] = serde_json::json!(theirs.label);
+        }
+        let identical = confidence >= 1.0 && candidate["isrc"].is_string();
+        if identical || theirs.markers == mine.markers { same.push(candidate) } else { other.push(candidate) }
+    }
+    let order = |c: &Value| std::cmp::Reverse(((c["confidence"].as_f64().unwrap_or(0.0) * 100.0).round() as u16, quality(c), c["source"] == "local"));
+    same.sort_by_key(order);
+    other.sort_by_key(order);
+    let mut same = same.into_iter();
+    let best = same.next();
+    let alternatives = same.chain(other).take(MAX_ALTERNATIVES).collect();
+    Ranked { best, alternatives }
+}
+
+/// The match alone, for callers that need no options.
 pub fn best(source: &ImportTrack, candidates: impl IntoIterator<Item = Value>) -> Option<Value> {
-    let mut ranked: Vec<_> = candidates
-        .into_iter()
-        .filter_map(|mut c| {
-            let confidence = score(source, &c);
-            if confidence < MIN_SCORE {
-                return None;
-            }
-            c["confidence"] = serde_json::json!(confidence);
-            Some(c)
-        })
-        .collect();
-    ranked.sort_by_key(|c| {
-        std::cmp::Reverse((
-            (c["confidence"].as_f64().unwrap_or(0.0) * 100.0).round() as u16,
-            quality(c),
-            c["source"] == "local",
-        ))
-    });
-    ranked.into_iter().next()
+    rank(source, candidates).best
 }
 #[cfg(test)]
 mod tests {
@@ -178,5 +256,54 @@ mod tests {
     fn missing_availability_is_not_a_rejection_and_unicode_survives() {
         assert_eq!(normalized("Björk"), "björk");
         assert!(best(&original(), [json!({"title":"Song","artist":"Band"})]).is_some());
+    }
+    fn candidate(reference: &str, source: &str, title: &str, bits: u64) -> Value {
+        json!({"ref":reference,"source":source,"title":title,"artist":"Band","duration_ms":180000,"quality":{"codec":"flac","bits":bits,"rate":44100}})
+    }
+    #[test]
+    fn another_take_is_an_option_and_never_the_default() {
+        let ranked = rank(&original(), [candidate("t:1", "a", "Song", 16), candidate("t:2", "b", "Song (Live)", 24)]);
+        assert_eq!(ranked.best.unwrap()["ref"], "t:1");
+        assert_eq!(ranked.alternatives.len(), 1);
+        assert_eq!(ranked.alternatives[0]["ref"], "t:2");
+        assert_eq!(ranked.alternatives[0]["version"], "Live");
+    }
+    #[test]
+    fn a_remaster_is_the_same_take_and_another_source_is_an_option() {
+        let ranked = rank(&original(), [candidate("t:1", "a", "Song - 2011 Remaster", 24), candidate("t:2", "b", "Song", 16)]);
+        assert_eq!(ranked.best.unwrap()["ref"], "t:1", "the same take, in better quality");
+        assert_eq!(ranked.alternatives[0]["ref"], "t:2");
+    }
+    #[test]
+    fn only_other_takes_leave_the_song_unmatched_with_options() {
+        let ranked = rank(&original(), [candidate("t:1", "a", "Song (Live at the Hall)", 24)]);
+        assert!(ranked.best.is_none());
+        assert_eq!(ranked.alternatives[0]["version"], "Live at the Hall");
+    }
+    #[test]
+    fn a_song_without_a_known_artist_matches_on_its_title() {
+        let mut song = original();
+        song.artist = String::new();
+        song.isrc = None;
+        let ranked = rank(&song, [json!({"ref":"t:1","source":"a","title":"Song","artist":"Somebody","duration_ms":180000})]);
+        assert!(ranked.best.is_some());
+    }
+    #[test]
+    fn options_stop_at_ten_and_never_repeat_the_choice() {
+        let many: Vec<Value> = (0..14).map(|i| candidate(&format!("t:{i}"), "a", "Song", 16)).collect();
+        let ranked = rank(&original(), many);
+        let chosen = ranked.best.unwrap()["ref"].clone();
+        assert_eq!(ranked.alternatives.len(), 10);
+        assert!(ranked.alternatives.iter().all(|c| c["ref"] != chosen));
+    }
+    #[test]
+    fn a_take_names_its_version_and_keeps_its_core() {
+        let live = take("Song (Live at the Hall) [2011 Remaster]");
+        assert_eq!(live.core, "Song");
+        assert!(live.markers.contains(&"live"));
+        assert_eq!(live.label, "Live at the Hall · 2011 Remaster");
+        assert!(take("Alive").markers.is_empty(), "a word inside another is no marker");
+        assert_eq!(take("Song (feat. Someone)").label, "");
+        assert_eq!(take("Song - Radio Edit").core, "Song");
     }
 }

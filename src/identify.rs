@@ -43,6 +43,7 @@ fn provider_name(provider: &MusicProvider) -> &'static str {
         MusicProvider::AppleMusic => "apple",
         MusicProvider::Tidal => "tidal",
         MusicProvider::Deezer => "deezer",
+        MusicProvider::YouTube => "youtube",
     }
 }
 
@@ -52,6 +53,8 @@ async fn metadata(provider: &MusicProvider, url: &str, track: bool) -> Option<Sa
         MusicProvider::Spotify => spotify(url, track).await,
         MusicProvider::Tidal => tidal(url, track).await,
         MusicProvider::AppleMusic => apple(url, track).await,
+        // Only YouTube lists are recognized; their songs are matched on import.
+        MusicProvider::YouTube => None,
     }
 }
 

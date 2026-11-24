@@ -1,7 +1,7 @@
 {
   "id": "app.chilpa.playlist-import",
   "name": "Playlist Importer",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "api_version": 1,
   "kind": "source",
   "runtime": "process",
@@ -23,7 +23,8 @@
         "play.qobuz.com",
         "open.qobuz.com",
         "embed.qobuz.com",
-        "itunes.apple.com"
+        "itunes.apple.com",
+        "music.youtube.com"
       ]
     },
     {

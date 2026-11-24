@@ -42,4 +42,10 @@ pub enum PlaylistImportError {
     /// half-importing whatever array it found first.
     #[error("No track list recognized in this JSON")]
     JsonShapeUnrecognized,
+    /// A YouTube mix or radio is a queue made on the fly from one song.
+    #[error("A YouTube mix or radio is not a playlist. Save it as a playlist on YouTube and import that.")]
+    YouTubeMix,
+    /// YouTube Music answered in a shape this reader does not know.
+    #[error("YouTube changed how it lists playlists. This importer needs an update.")]
+    YouTubeLayout,
 }

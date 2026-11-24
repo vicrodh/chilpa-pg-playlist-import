@@ -12,7 +12,7 @@ use base64::Engine;
 use serde_json::{Value, json};
 pub(super) fn options() -> Value {
     json!({"inputs":[
-        {"id":"url","name":"Playlist link","hint":"Spotify, Apple Music, Tidal, Deezer or Qobuz public playlist URL","kind":"text"},
+        {"id":"url","name":"Playlist link","hint":"Spotify, Apple Music, Tidal, Deezer, Qobuz, YouTube or YouTube Music public playlist URL","kind":"text"},
         {"id":"file","name":"Playlist file","hint":"M3U, M3U8, PLS or XSPF. Only the track list is read; files named inside it are never opened.","kind":"file"},
         {"id":"json","name":"JSON","hint":"Best-effort detection of track lists in JSON exports. Review the count before continuing.","kind":"file"},
         {"id":"listenbrainz","name":"ListenBrainz","hint":"Playlist URL, MBID or username for playlists created for you","kind":"choices","private_token":true},
@@ -103,6 +103,7 @@ pub(super) fn warnings(preview: &ImportPlaylist) -> Vec<String> {
         ImportProvider::Spotify=>vec!["Spotify's public embed may expose only the first 50 tracks. Review the count; use a playlist file or JSON export for a complete larger list.".into()],
         ImportProvider::LastFm=>vec!["Station recommendations are a generated selection, not a full listening history.".into()],
         ImportProvider::Json=>vec!["JSON is read by structure. Check the titles and track count before matching.".into()],
+        ImportProvider::YouTube=>vec!["Videos are matched by their title and channel. Check live versions and covers in the review.".into()],
         _=>Vec::new()
     }
 }

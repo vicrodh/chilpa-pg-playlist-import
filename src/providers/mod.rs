@@ -5,6 +5,7 @@ pub mod qobuz;
 pub mod deezer;
 pub mod spotify;
 pub mod tidal;
+pub mod youtube;
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +19,7 @@ pub enum MusicProvider {
     AppleMusic,
     Tidal,
     Deezer,
+    YouTube,
 }
 
 /// The kind of resource a music URL points to.
@@ -77,6 +79,9 @@ pub fn detect_music_resource(url: &str) -> Option<MusicResource> {
     if let Some(resource) = deezer::detect_resource(url) {
         return Some(resource);
     }
+    if let Some(resource) = youtube::detect_resource(url) {
+        return Some(resource);
+    }
 
     None
 }
@@ -95,6 +100,9 @@ pub enum ProviderKind {
         playlist_id: String,
     },
     Deezer {
+        playlist_id: String,
+    },
+    YouTube {
         playlist_id: String,
     },
 }
@@ -116,6 +124,9 @@ pub fn detect_provider(url: &str) -> Result<ProviderKind, PlaylistImportError> {
     if let Some(id) = deezer::parse_playlist_id(url) {
         return Ok(ProviderKind::Deezer { playlist_id: id });
     }
+    if let Some(id) = youtube::parse_playlist_id(url) {
+        return Ok(ProviderKind::YouTube { playlist_id: id });
+    }
 
     Err(PlaylistImportError::UnsupportedProvider(url.to_string()))
 }
@@ -133,6 +144,7 @@ pub async fn fetch_playlist(kind: ProviderKind) -> Result<ImportPlaylist, Playli
         // their edge — the Tauri original read TIDAL_COUNTRY_CODE here).
         ProviderKind::Tidal { playlist_id } => tidal::fetch_playlist(&playlist_id, None).await,
         ProviderKind::Deezer { playlist_id } => deezer::fetch_playlist(&playlist_id).await,
+        ProviderKind::YouTube { playlist_id } => youtube::fetch_playlist(&playlist_id).await,
     }
 }
 

@@ -28,6 +28,8 @@ pub enum ImportProvider {
     Json,
     ListenBrainz,
     LastFm,
+    /// YouTube and YouTube Music lists, read as YouTube Music reads them.
+    YouTube,
 }
 
 impl ImportProvider {
@@ -44,6 +46,7 @@ impl ImportProvider {
             ImportProvider::Json => "json",
             ImportProvider::ListenBrainz => "listenbrainz",
             ImportProvider::LastFm => "lastfm",
+            ImportProvider::YouTube => "youtube",
         }
     }
 }

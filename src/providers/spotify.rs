@@ -189,7 +189,7 @@ async fn fetch_playlist_from_embed(
             .as_ref()
             .map(|id| format!("https://open.spotify.com/track/{}", id));
 
-        tracks.push(ImportTrack {
+        tracks.push(ImportTrack { uploader: None,
             title,
             artist,
             album: None,

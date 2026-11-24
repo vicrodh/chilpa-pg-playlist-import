@@ -242,7 +242,7 @@ fn track(row: &Value) -> Option<ImportTrack> {
     }
     let title = title.filter(|title| !title.is_empty() && title != "Song deleted")?;
     let song = find(row, "musicVideoType").and_then(Value::as_str) == Some(SONG);
-    let (artist, title) = if song || unavailable { (artist, title) } else { named(artist, &title, from_artist_page) };
+    let (artist, title, uploader) = if song || unavailable { (artist, title, None) } else { named(artist, &title, from_artist_page) };
     let video = row.pointer("/playlistItemData/videoId").or_else(|| find(row, "videoId")).and_then(Value::as_str).map(str::to_string);
     Some(ImportTrack {
         title,
@@ -252,6 +252,7 @@ fn track(row: &Value) -> Option<ImportTrack> {
         isrc: None,
         provider_url: video.as_ref().map(|id| format!("{ORIGIN}/watch?v={id}")),
         provider_id: video,
+        uploader,
     })
 }
 
@@ -275,23 +276,29 @@ fn before_dot(text: &str) -> String {
     text.split(" • ").next().unwrap_or_default().trim().to_string()
 }
 
-/// A video's artist and title: its title cleaned, and split when it reads
-/// "Artist - Title" (or "Title - Artist", told apart by the artist it has).
-/// An artist taken from an artist page stays; one taken from the uploading
-/// channel gives way to the title's own.
-fn named(artist: Option<String>, title: &str, from_artist_page: bool) -> (Option<String>, String) {
+/// A video's artist, title and uploader: its title cleaned, and split when
+/// it reads "Artist - Title" (or "Title - Artist", told apart by the artist
+/// it has). An artist taken from an artist page stays, and so does an
+/// artist's own channel ("… - Topic", "…VEVO"); any other channel only
+/// uploaded the video, so with no artist in the title the artist is not
+/// known and the channel stays as the uploader.
+fn named(artist: Option<String>, title: &str, from_artist_page: bool) -> (Option<String>, String, Option<String>) {
+    let channel = artist.as_deref().map(str::trim).unwrap_or_default();
+    let artists_own = channel.ends_with(" - Topic") || channel.ends_with("VEVO");
     let artist = artist.map(|artist| tidy_artist(&artist)).filter(|artist| !artist.is_empty());
     let cleaned = clean_title(title);
-    let Some((left, right)) = sides(&cleaned) else { return (artist, cleaned) };
+    let Some((left, right)) = sides(&cleaned) else {
+        return if from_artist_page || artists_own { (artist, cleaned, None) } else { (None, cleaned, artist) };
+    };
     let same = |side: &str| artist.as_deref().is_some_and(|artist| artist.eq_ignore_ascii_case(side));
     if same(&left) {
-        (artist, right)
+        (artist, right, None)
     } else if same(&right) {
-        (artist, left)
+        (artist, left, None)
     } else if from_artist_page {
-        (artist, cleaned)
+        (artist, cleaned, None)
     } else {
-        (Some(left), right)
+        (Some(left), right, None)
     }
 }
 
@@ -431,12 +438,14 @@ mod tests {
 
     #[test]
     fn a_video_title_gives_its_artist_when_the_channel_is_only_the_uploader() {
-        assert_eq!(named(Some("Journey".into()), "Journey - Don't Stop Believin' (Official Video)", true), (Some("Journey".into()), "Don't Stop Believin'".into()));
-        assert_eq!(named(Some("Seshlehem".into()), "Big Big Sesh - Seshlehem", false), (Some("Seshlehem".into()), "Big Big Sesh".into()));
-        assert_eq!(named(Some("Some Uploader".into()), "Band - Song (Lyrics)", false), (Some("Band".into()), "Song".into()));
-        assert_eq!(named(Some("Band".into()), "Song - Live at the Hall", true), (Some("Band".into()), "Song - Live at the Hall".into()));
-        assert_eq!(named(Some("BandVEVO".into()), "Song", false), (Some("Band".into()), "Song".into()));
-        assert_eq!(named(Some("Band - Topic".into()), "Song", false), (Some("Band".into()), "Song".into()));
+        assert_eq!(named(Some("Journey".into()), "Journey - Don't Stop Believin' (Official Video)", true), (Some("Journey".into()), "Don't Stop Believin'".into(), None));
+        assert_eq!(named(Some("Seshlehem".into()), "Big Big Sesh - Seshlehem", false), (Some("Seshlehem".into()), "Big Big Sesh".into(), None));
+        assert_eq!(named(Some("Some Uploader".into()), "Band - Song (Lyrics)", false), (Some("Band".into()), "Song".into(), None));
+        assert_eq!(named(Some("Band".into()), "Song - Live at the Hall", true), (Some("Band".into()), "Song - Live at the Hall".into(), None));
+        assert_eq!(named(Some("BandVEVO".into()), "Song", false), (Some("Band".into()), "Song".into(), None));
+        assert_eq!(named(Some("Band - Topic".into()), "Song", false), (Some("Band".into()), "Song".into(), None));
+        assert_eq!(named(Some("edujohan".into()), "HYOGA'S THEME", false), (None, "HYOGA'S THEME".into(), Some("edujohan".into())),
+            "a fan's upload names no artist: the song is matched on its title");
     }
 
     #[test]

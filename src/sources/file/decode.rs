@@ -123,7 +123,7 @@ pub(crate) fn track_or_skip(
     if title.is_empty() {
         return None;
     }
-    Some(ImportTrack {
+    Some(ImportTrack { uploader: None,
         title,
         artist: artist.trim().to_string(),
         album: album.map(|a| a.trim().to_string()).filter(|a| !a.is_empty()),

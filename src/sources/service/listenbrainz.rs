@@ -170,7 +170,7 @@ fn map_track(t: &Value) -> Option<ImportTrack> {
         .and_then(|s| s.rsplit('/').next())
         .filter(|s| is_mbid(s))
         .map(str::to_string);
-    Some(ImportTrack {
+    Some(ImportTrack { uploader: None,
         title,
         artist: t["creator"].as_str().unwrap_or("").trim().to_string(),
         album: t["album"]

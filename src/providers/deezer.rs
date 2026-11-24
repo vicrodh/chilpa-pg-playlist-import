@@ -144,7 +144,7 @@ pub async fn fetch_playlist(playlist_id: &str) -> Result<ImportPlaylist, Playlis
             .and_then(|v| v.as_str())
             .map(|v| v.to_string());
 
-        tracks.push(ImportTrack {
+        tracks.push(ImportTrack { uploader: None,
             title,
             artist,
             album,

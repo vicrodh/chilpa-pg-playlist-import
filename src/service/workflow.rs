@@ -36,20 +36,24 @@ pub(super) async fn match_tracks(service: Arc<Service>) {
             for source in catalogs {
                 if cancel.load(Ordering::Acquire) { return; }
                 let method=if source=="local" {"library.search"} else {"catalog.search"};
-                let answer=service.host.call(method,json!({"source":source,"text":format!("{} {}",original.artist,original.title),"isrc":original.isrc,"limit":20})).await;
+                // A song whose artist is not known is searched by its title alone.
+                let text=if original.artist.trim().is_empty() {original.title.clone()} else {format!("{} {}",original.artist,original.title)};
+                let answer=service.host.call(method,json!({"source":source,"text":text,"isrc":original.isrc,"limit":20})).await;
                 match answer {
                     Ok(answer)=>{found.insert(source, answer["tracks"].as_array().cloned().unwrap_or_default());},
                     Err(error)=>{errors.insert(source,json!(error));}
                 }
             }
-            let mut matches=serde_json::Map::new();
+            let (mut matches,mut alternatives)=(serde_json::Map::new(),serde_json::Map::new());
             for target in &targets {
-                let candidates=if target=="mixed" {found.values().flatten().cloned().collect()} else {found.get(target).cloned().unwrap_or_default()};
-                if let Some(best)=matching::best(&original,candidates) {matches.insert(target.clone(),best);}
+                let candidates:Vec<Value>=if target=="mixed" {found.values().flatten().cloned().collect()} else {found.get(target).cloned().unwrap_or_default()};
+                let ranked=matching::rank(&original,candidates);
+                if let Some(best)=ranked.best {matches.insert(target.clone(),best);}
+                if !ranked.alternatives.is_empty() {alternatives.insert(target.clone(),json!(ranked.alternatives));}
             }
             let status=if !errors.is_empty(){"error"}else if matches.len()==targets.len(){"matched"}else{"unmatched"};
             let mut s=service.state.lock().await;
-            s.rows[index]=json!({"index":index+1,"original":original,"matches":matches,"errors":errors,"status":status});
+            s.rows[index]=json!({"index":index+1,"original":original,"matches":matches,"alternatives":alternatives,"errors":errors,"status":status});
             s.completed+=1; if !matches.is_empty(){s.matched+=1;}
             s.current=format!("{} — {}",original.artist,original.title);
         }

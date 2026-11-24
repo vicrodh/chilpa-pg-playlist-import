@@ -24,7 +24,7 @@ pub fn parse_playlist_id(input: &str) -> Option<String> {
     (!id.is_empty() && id.bytes().all(|c| c.is_ascii_digit())).then(|| id.into())
 }
 fn map(item: &Value) -> Option<ImportTrack> {
-    Some(ImportTrack {
+    Some(ImportTrack { uploader: None,
         title: item["title"].as_str()?.into(),
         artist: item["performer"]["name"]
             .as_str()

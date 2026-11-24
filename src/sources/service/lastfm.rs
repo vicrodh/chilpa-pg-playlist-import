@@ -242,7 +242,7 @@ fn map_station_entry(e: &Value) -> Option<ImportTrack> {
         })
         .unwrap_or_default();
     let path = e["url"].as_str().unwrap_or("");
-    Some(ImportTrack {
+    Some(ImportTrack { uploader: None,
         title,
         artist,
         album: e["primary_album"]["name"]
@@ -318,7 +318,7 @@ fn scrape_chartlist(html: &str) -> Vec<ImportTrack> {
             .and_then(|r| attr_value(html, start + r, "data-artist-name=\""))
             .unwrap_or_default();
         if !title.trim().is_empty() {
-            out.push(ImportTrack {
+            out.push(ImportTrack { uploader: None,
                 title: decode_entities(title.trim()),
                 artist: decode_entities(artist.trim()),
                 album: None,

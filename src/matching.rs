@@ -214,7 +214,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     fn original() -> ImportTrack {
-        ImportTrack {
+        ImportTrack { uploader: None,
             title: "Song".into(),
             artist: "Band".into(),
             album: None,

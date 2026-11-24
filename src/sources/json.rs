@@ -288,7 +288,7 @@ fn extract_track(elem: &Value) -> Option<ImportTrack> {
     if title.is_empty() {
         return None;
     }
-    Some(ImportTrack {
+    Some(ImportTrack { uploader: None,
         title,
         artist: harvest_artist(t, ELEM_FIELD_DEPTH).unwrap_or_default(),
         album: harvest_str(t, ALBUM_KEYS, ELEM_FIELD_DEPTH).filter(|s| !s.trim().is_empty()),

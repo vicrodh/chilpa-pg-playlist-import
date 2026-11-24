@@ -60,6 +60,10 @@ pub struct ImportTrack {
     pub isrc: Option<String>,
     pub provider_id: Option<String>,
     pub provider_url: Option<String>,
+    /// The channel that uploaded a video whose artist is not known; the
+    /// song is then matched on its title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uploader: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

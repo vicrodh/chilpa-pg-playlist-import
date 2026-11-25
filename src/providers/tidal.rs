@@ -1,17 +1,17 @@
-//! Tidal playlist import (OpenAPI v2)
+//! Tidal playlist import (OpenAPI v2), read through Chilpa's own service
+//! (see `chilpa_service`): the application token stays there.
 
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use tokio::time::sleep;
 
 use crate::errors::PlaylistImportError;
-use crate::http::http;
+use crate::chilpa_service::get;
 use crate::models::{ImportPlaylist, ImportProvider, ImportTrack};
 
 const RATE_LIMIT_DELAY_MS: u64 = 200; // Delay between API calls to avoid 429
 
-const TIDAL_API_BASE: &str = "https://openapi.tidal.com/v2";
 const DEFAULT_COUNTRY_CODE: &str = "US";
 
 /// Detect if a URL is a Tidal track, album, or playlist.
@@ -83,34 +83,12 @@ pub async fn fetch_playlist(
     playlist_id: &str,
     country_code: Option<&str>,
 ) -> Result<ImportPlaylist, PlaylistImportError> {
-    let token = app_token().await?;
     let country_code = country_code.unwrap_or(DEFAULT_COUNTRY_CODE).to_string();
-
-    let client = http();
-    let meta_url = format!("{}/playlists/{}", TIDAL_API_BASE, playlist_id);
-    let resp = client
-        .get(&meta_url)
-        .header("Authorization", format!("Bearer {}", token))
-        .query(&[("countryCode", &country_code)])
-        .send()
-        .await
-        .map_err(|e| PlaylistImportError::Http(e.to_string()))?;
-
-    let status = resp.status();
-    let body = resp
-        .text()
-        .await
-        .map_err(|e| PlaylistImportError::Parse(e.to_string()))?;
-
-    if !status.is_success() {
-        return Err(PlaylistImportError::Http(format!(
-            "Tidal playlist fetch failed: {} - {}",
-            status, body
-        )));
-    }
-
-    let meta: Value = serde_json::from_str(&body)
-        .map_err(|e| PlaylistImportError::Parse(format!("Invalid playlist JSON: {}", e)))?;
+    let meta = get(
+        &format!("/tidal/playlist/{playlist_id}"),
+        json!({"countryCode": country_code}),
+    )
+    .await?;
 
     let name = meta
         .get("data")
@@ -127,8 +105,8 @@ pub async fn fetch_playlist(
         .map(|v| v.to_string())
         .filter(|v| !v.is_empty());
 
-    let track_ids = fetch_track_ids(client, &token, playlist_id, &country_code).await?;
-    let tracks = fetch_tracks_by_ids(client, &token, &track_ids, &country_code).await?;
+    let track_ids = fetch_track_ids(playlist_id, &country_code).await?;
+    let tracks = fetch_tracks_by_ids(&track_ids, &country_code).await?;
 
     Ok(ImportPlaylist {
         provider: ImportProvider::Tidal,
@@ -139,46 +117,32 @@ pub async fn fetch_playlist(
     })
 }
 
+/// The cursor of the next page, out of the `links.next` address Tidal
+/// returns (`/playlists/<id>/relationships/items?page[cursor]=...`), or none
+/// on the last page.
+fn next_cursor(next: Option<&str>) -> Option<String> {
+    let next = next.filter(|next| !next.is_empty())?;
+    let url = reqwest::Url::parse("https://example.invalid/").ok()?.join(next).ok()?;
+    url.query_pairs()
+        .find(|(key, _)| key == "page[cursor]")
+        .map(|(_, value)| value.into_owned())
+        .filter(|cursor| !cursor.is_empty())
+}
+
 async fn fetch_track_ids(
-    client: &reqwest::Client,
-    token: &str,
     playlist_id: &str,
     country_code: &str,
 ) -> Result<Vec<String>, PlaylistImportError> {
     let mut ids = Vec::new();
-    let mut next_path = format!("/playlists/{}/relationships/items?limit=100", playlist_id);
+    let mut cursor: Option<String> = None;
 
     loop {
-        let url = format!("{}{}", TIDAL_API_BASE, next_path);
         sleep(Duration::from_millis(RATE_LIMIT_DELAY_MS)).await;
-
-        let mut request = client
-            .get(&url)
-            .header("Authorization", format!("Bearer {}", token));
-        if !next_path.contains("countryCode=") {
-            request = request.query(&[("countryCode", country_code)]);
+        let mut query = json!({"countryCode": country_code});
+        if let Some(cursor) = &cursor {
+            query["page[cursor]"] = json!(cursor);
         }
-
-        let resp = request
-            .send()
-            .await
-            .map_err(|e| PlaylistImportError::Http(e.to_string()))?;
-
-        let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| PlaylistImportError::Parse(e.to_string()))?;
-
-        if !status.is_success() {
-            return Err(PlaylistImportError::Http(format!(
-                "Tidal track IDs fetch failed: {} - {}",
-                status, body
-            )));
-        }
-
-        let response: Value = serde_json::from_str(&body)
-            .map_err(|e| PlaylistImportError::Parse(format!("Invalid track IDs JSON: {}", e)))?;
+        let response = get(&format!("/tidal/playlist/{playlist_id}/items"), query).await?;
 
         if let Some(data) = response.get("data").and_then(|v| v.as_array()) {
             for item in data {
@@ -188,16 +152,9 @@ async fn fetch_track_ids(
             }
         }
 
-        let next = response
-            .get("links")
-            .and_then(|v| v.get("next"))
-            .and_then(|v| v.as_str())
-            .map(|v| v.to_string());
-
-        match next {
-            Some(path) if !path.is_empty() => {
-                next_path = path;
-            }
+        // A page that points at itself would never end.
+        match next_cursor(response.pointer("/links/next").and_then(Value::as_str)) {
+            Some(next) if cursor.as_ref() != Some(&next) => cursor = Some(next),
             _ => break,
         }
     }
@@ -206,8 +163,6 @@ async fn fetch_track_ids(
 }
 
 async fn fetch_tracks_by_ids(
-    client: &reqwest::Client,
-    token: &str,
     track_ids: &[String],
     country_code: &str,
 ) -> Result<Vec<ImportTrack>, PlaylistImportError> {
@@ -219,36 +174,12 @@ async fn fetch_tracks_by_ids(
         let end = (chunk_start + chunk_size).min(track_ids.len());
         let chunk = &track_ids[chunk_start..end];
 
-        let url = format!("{}/tracks", TIDAL_API_BASE);
         sleep(Duration::from_millis(RATE_LIMIT_DELAY_MS)).await;
-
-        let resp = client
-            .get(&url)
-            .header("Authorization", format!("Bearer {}", token))
-            .query(&[
-                ("filter[id]", chunk.join(",")),
-                ("include", "artists,albums".to_string()),
-                ("countryCode", country_code.to_string()),
-            ])
-            .send()
-            .await
-            .map_err(|e| PlaylistImportError::Http(e.to_string()))?;
-
-        let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| PlaylistImportError::Parse(e.to_string()))?;
-
-        if !status.is_success() {
-            return Err(PlaylistImportError::Http(format!(
-                "Tidal tracks fetch failed: {} - {}",
-                status, body
-            )));
-        }
-
-        let response: Value = serde_json::from_str(&body)
-            .map_err(|e| PlaylistImportError::Parse(format!("Invalid tracks JSON: {}", e)))?;
+        let response = get(
+            "/tidal/tracks",
+            json!({"filter[id]": chunk.join(","), "include": "artists,albums", "countryCode": country_code}),
+        )
+        .await?;
 
         let included = response
             .get("included")
@@ -391,30 +322,18 @@ fn parse_duration_ms(value: &str) -> Option<u64> {
     }
 }
 
-pub(crate) async fn app_token() -> Result<String, PlaylistImportError> {
-    // Proxy handles credentials
-    let url = format!("{}/tidal/token", crate::QBZ_PROXY_BASE);
-
-    let response: Value = http()
-        .get(&url)
-        .header(reqwest::header::USER_AGENT, crate::http::USER_AGENT)
-        .send()
-        .await
-        .map_err(|e| PlaylistImportError::Http(e.to_string()))?
-        .json()
-        .await
-        .map_err(|e| PlaylistImportError::Parse(e.to_string()))?;
-
-    response
-        .get("access_token")
-        .and_then(|v| v.as_str())
-        .map(|v| v.to_string())
-        .ok_or_else(|| PlaylistImportError::Parse("Tidal proxy missing access_token".to_string()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_next_page_is_its_cursor() {
+        let next = "/playlists/1b418bb8-90a7-4f87-901d-707993838346/relationships/items?countryCode=US&page%5Bcursor%5D=eyJ2IjoxfQ%3D%3D";
+        assert_eq!(next_cursor(Some(next)).as_deref(), Some("eyJ2IjoxfQ=="));
+        assert_eq!(next_cursor(Some("/playlists/x/relationships/items?countryCode=US")), None);
+        assert_eq!(next_cursor(Some("")), None);
+        assert_eq!(next_cursor(None), None);
+    }
 
     #[test]
     fn parse_playlist_id_table() {

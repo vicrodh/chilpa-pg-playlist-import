@@ -1,14 +1,14 @@
 //! What a link of another service is, for Chilpa's "Open music link": its
 //! kind, title and artist, asked of the service itself. This is QBZ's fast
 //! path (qbz-music-link/src/fast_path.rs): Deezer's public API, Spotify's
-//! embed page and TIDAL's API with the proxy's app token. Apple Music had no
+//! embed page and TIDAL's API, read through Chilpa's own service. Apple Music had no
 //! direct path in QBZ (it went to Odesli, whose keyless API was retired on
 //! 2026-07-31); here it asks the public iTunes lookup. A playlist is said as
 //! one, and the host sends it to the importer.
 
 use serde_json::{json, Value};
 
-use crate::http::{http, USER_AGENT};
+use crate::http::http;
 use crate::providers::{self, MusicProvider, MusicResource};
 
 /// The answer to `link.identify`: `{kind, title, artist, album}` (the
@@ -94,17 +94,12 @@ async fn spotify(url: &str, track: bool) -> Option<Said> {
 async fn tidal(url: &str, track: bool) -> Option<Said> {
     let entity = if track { "track" } else { "album" };
     let id = entity_id(url, entity)?;
-    let token = providers::tidal::app_token().await.ok()?;
-    let data: Value = http()
-        .get(format!("https://openapi.tidal.com/v2/{entity}s/{id}?countryCode=US&include=artists,albums"))
-        .header("Authorization", format!("Bearer {token}"))
-        .header(reqwest::header::USER_AGENT, USER_AGENT)
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
+    let data = crate::chilpa_service::get(
+        &format!("/tidal/{entity}/{id}"),
+        json!({"countryCode": "US", "include": "artists,albums"}),
+    )
+    .await
+    .ok()?;
     let title = data.pointer("/data/attributes/title")?.as_str()?.to_string();
     let included = |kind: &str, field: &str| {
         data.get("included")

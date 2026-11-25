@@ -5,6 +5,7 @@ pub mod providers;
 pub mod sources;
 mod http;
 pub mod broker;
+pub mod chilpa_service;
 pub mod matching;
 pub mod service;
 pub mod identify;
@@ -13,4 +14,3 @@ pub mod importer {
         crate::providers::fetch_playlist(crate::providers::detect_provider(url)?).await
     }
 }
-pub const QBZ_PROXY_BASE: &str = "https://qbz-api-proxy.blitzkriegfc.workers.dev";

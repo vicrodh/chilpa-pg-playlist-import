@@ -19,6 +19,7 @@ async fn main() {
         }
     });
     let host = Host::new(out.clone());
+    chilpa_pg_playlist_import::chilpa_service::connect(host.clone());
     let service = Service::new(host.clone());
     let mut input = BufReader::new(tokio::io::stdin());
     loop {

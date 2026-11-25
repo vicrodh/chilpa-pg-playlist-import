@@ -94,9 +94,11 @@ async fn spotify(url: &str, track: bool) -> Option<Said> {
 async fn tidal(url: &str, track: bool) -> Option<Said> {
     let entity = if track { "track" } else { "album" };
     let id = entity_id(url, entity)?;
+    // An album has no `albums` relationship: asking for it is a 400.
+    let include = if track { "artists,albums" } else { "artists" };
     let data = crate::chilpa_service::get(
         &format!("/tidal/{entity}/{id}"),
-        json!({"countryCode": "US", "include": "artists,albums"}),
+        json!({"countryCode": "US", "include": include}),
     )
     .await
     .ok()?;

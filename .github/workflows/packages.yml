@@ -178,9 +178,10 @@ jobs:
           "$py" -c 'import hashlib, sys; digest = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest(); sys.exit(digest != sys.argv[2] and "the host download does not match its pinned SHA-256")' "$folder/$ASSET" "$SHA256"
           case "$PLATFORM" in
             linux-*)
-              # What the AppImage takes from the system, as a desktop has it.
+              # What the AppImage takes from the system, as a desktop has it,
+              # and Bubblewrap, the plugin sandbox Chilpa uses from /usr/bin.
               sudo apt-get update
-              sudo apt-get install -y --no-install-recommends dbus-daemon libegl1 libgl1 libopengl0 \
+              sudo apt-get install -y --no-install-recommends bubblewrap dbus-daemon libegl1 libgl1 libopengl0 \
                 libfontconfig1 libxkbcommon0 libasound2t64 libsndfile1 libpulse0
               # The plugin sandbox needs unprivileged user namespaces.
               sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0

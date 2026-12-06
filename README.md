@@ -39,11 +39,11 @@ is in the [plugin cooperation contract](https://github.com/vicrodh/chilpa-plugin
 
 ## Install
 
-Packages are available for Linux x86_64 and macOS Apple Silicon. The macOS package
-needs the updated Chilpa host with its native worker sandbox; earlier macOS
-builds cannot launch process plugins. It also needs the cooperation broker. In Chilpa, open
-Settings → Plugins → Install from ZIP, review and accept the permissions,
-then go to Playlists → Import playlist.
+Packages are available for Linux (x86_64 and arm64), macOS (Apple Silicon and
+Intel) and Windows (x86_64). Version 0.1.3 needs Chilpa 0.1.4 or later, which
+carries the cooperation broker and the service reads the importer asks for. In
+Chilpa, open Settings → Plugins → Install from ZIP, review and accept the
+permissions, then go to Playlists → Import playlist.
 
 ## Build and test
 

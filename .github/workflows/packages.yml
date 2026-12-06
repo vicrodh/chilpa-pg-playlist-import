@@ -178,7 +178,10 @@ jobs:
           "$py" -c 'import hashlib, sys; digest = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest(); sys.exit(digest != sys.argv[2] and "the host download does not match its pinned SHA-256")' "$folder/$ASSET" "$SHA256"
           case "$PLATFORM" in
             linux-*)
-              command -v dbus-run-session || { sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus-daemon; }
+              # What the AppImage takes from the system, as a desktop has it.
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends dbus-daemon libegl1 libgl1 libopengl0 \
+                libfontconfig1 libxkbcommon0 libasound2t64 libsndfile1 libpulse0
               # The plugin sandbox needs unprivileged user namespaces.
               sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
               chmod +x "$folder/$ASSET"
@@ -195,9 +198,35 @@ jobs:
           echo "HOST_MANIFEST=$folder/MANIFEST.json" >> "$GITHUB_ENV"
           echo "PYTHON=$py" >> "$GITHUB_ENV"
       - name: Load the package in the released host
+        if: runner.os != 'Windows'
         run: |
           "$PYTHON" tools/check-host "$HOST" package/*.zip --host-manifest "$HOST_MANIFEST" \
             --platform ${{ matrix.platform }} --report "host-check-${{ matrix.platform }}.json"
+      # Chilpa starts no plugin from an elevated process and the runner's
+      # account is an administrator, so the check runs as a standard user.
+      - name: Load the package in the released host as a standard user
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:SystemDrive 'chilpa-host-check'
+          New-Item -ItemType Directory -Force $work | Out-Null
+          Copy-Item tools/check-host, (Get-ChildItem package/*.zip).FullName, $env:HOST_MANIFEST $work
+          Copy-Item -Recurse (Split-Path $env:HOST) (Join-Path $work 'host')
+          $alphabet = [char[]]'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+          $secret = ConvertTo-SecureString ((-join (1..24 | ForEach-Object { Get-Random -InputObject $alphabet })) + '#9a') -AsPlainText -Force
+          New-LocalUser -Name chilpacheck -Password $secret -AccountNeverExpires | Out-Null
+          icacls $work /grant 'chilpacheck:(OI)(CI)F' | Out-Null
+          $credential = New-Object System.Management.Automation.PSCredential('chilpacheck', $secret)
+          $package = (Get-ChildItem (Join-Path $work '*.zip')).FullName
+          $report = Join-Path $work 'report.json'
+          $arguments = @((Join-Path $work 'check-host'), (Join-Path $work 'host/chilpa-qt.exe'), $package,
+            '--host-manifest', (Join-Path $work 'MANIFEST.json'), '--platform', '${{ matrix.platform }}', '--report', $report)
+          $check = Start-Process -FilePath (Get-Command python).Source -ArgumentList $arguments -Credential $credential `
+            -LoadUserProfile -WorkingDirectory $work -RedirectStandardOutput (Join-Path $work 'out.txt') `
+            -RedirectStandardError (Join-Path $work 'err.txt') -PassThru -Wait
+          Get-Content (Join-Path $work 'out.txt'), (Join-Path $work 'err.txt')
+          if (Test-Path $report) { Copy-Item $report 'host-check-${{ matrix.platform }}.json' }
+          exit $check.ExitCode
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

@@ -120,11 +120,97 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # The exact package of each platform, loaded by the Chilpa release it
+  # targets, in a disposable profile and with nothing shown on a display.
+  host:
+    needs: [linux, macos, windows]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            asset: Chilpa-0.1.4-x86_64.AppImage
+            sha256: 937aafa3d867f8c03d3160f0c7b7f8bfe8aef037a1ac683bdee160838efd5370
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+            asset: Chilpa-0.1.4-aarch64.AppImage
+            sha256: dd9888b79870bc42ffd52cb924ae8ecae0b3049db66a1409fb3ccfdc3c1856e0
+          - platform: macos-aarch64
+            runner: macos-15
+            asset: Chilpa-0.1.4-macos-aarch64.zip
+            sha256: 78c0d48dbda49861c1dc78a1da6724203d174c058ffd48af67b808e15b709763
+          - platform: macos-x86_64
+            runner: macos-26-intel
+            asset: Chilpa-0.1.4-macos-x86_64.zip
+            sha256: 5d6d7eabead53d57bbf58359dad5d0ee22956b4191a8fe0da62af0b74c2b6428
+          - platform: windows-x86_64
+            runner: windows-2022
+            asset: Chilpa-0.1.4-windows-x86_64.zip
+            sha256: e75e7373153d4fdcddb64a5e7521d5a4df1759433065dc2fc5ae39183cce9754
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      CHILPA_RELEASE: v0.1.4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: playlist-import-${{ matrix.platform }}-${{ github.sha }}
+          path: package
+      - name: Fetch and unpack the released host
+        env:
+          ASSET: ${{ matrix.asset }}
+          SHA256: ${{ matrix.sha256 }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          py="$(command -v python3 || command -v python)"
+          folder="$("$py" -c 'import os, pathlib; print(pathlib.Path(os.environ["RUNNER_TEMP"]).as_posix())')/host"
+          mkdir -p "$folder"
+          base="https://github.com/vicrodh/chilpa/releases/download/$CHILPA_RELEASE"
+          curl -fsSL --retry 3 -o "$folder/$ASSET" "$base/$ASSET"
+          curl -fsSL --retry 3 -o "$folder/MANIFEST.json" "$base/MANIFEST-$PLATFORM.json"
+          "$py" -c 'import hashlib, sys; digest = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest(); sys.exit(digest != sys.argv[2] and "the host download does not match its pinned SHA-256")' "$folder/$ASSET" "$SHA256"
+          case "$PLATFORM" in
+            linux-*)
+              command -v dbus-run-session || { sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus-daemon; }
+              # The plugin sandbox needs unprivileged user namespaces.
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+              chmod +x "$folder/$ASSET"
+              (cd "$folder" && "./$ASSET" --appimage-extract > /dev/null)
+              host="$folder/squashfs-root/AppRun" ;;
+            macos-*)
+              ditto -x -k "$folder/$ASSET" "$folder"
+              host="$folder/Chilpa.app/Contents/MacOS/chilpa-qt" ;;
+            windows-*)
+              "$py" -m zipfile -e "$folder/$ASSET" "$folder"
+              host="$folder/Chilpa/chilpa-qt.exe" ;;
+          esac
+          echo "HOST=$host" >> "$GITHUB_ENV"
+          echo "HOST_MANIFEST=$folder/MANIFEST.json" >> "$GITHUB_ENV"
+          echo "PYTHON=$py" >> "$GITHUB_ENV"
+      - name: Load the package in the released host
+        run: |
+          "$PYTHON" tools/check-host "$HOST" package/*.zip --host-manifest "$HOST_MANIFEST" \
+            --platform ${{ matrix.platform }} --report "host-check-${{ matrix.platform }}.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: host-check-${{ matrix.platform }}-${{ github.sha }}
+          path: host-check-*.json
+          if-no-files-found: ignore
+          retention-days: 30
+
   # A version tag gathers every platform's package into a draft release. It
   # stays a draft until it is published by hand.
   draft-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, macos, windows]
+    needs: [linux, macos, windows, host]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
